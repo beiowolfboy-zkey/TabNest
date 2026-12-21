@@ -345,6 +345,25 @@ struct GeneralPane: View {
 struct PermissionRow: View {
     @ValueState private var ready = AXIsProcessTrusted()
     var body: some View {
+        if !ready {
+            if Bundle.main.bundleURL.path.hasPrefix("/Volumes/") {
+                Text(
+                    L(
+                        "当前从磁盘卷启动。请把 TabNest 拖到「应用程序」，退出此副本后从「应用程序」打开。",
+                        "Running from a mounted volume. Copy TabNest into Applications, quit this copy, then open the installed app."
+                    )
+                )
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(
+                    L(
+                        "拖移合并需要辅助功能权限。若更新后开关已开启但仍未授权，请移除旧条目，再添加「应用程序」里的 TabNest。",
+                        "Grouping needs Accessibility access. If it is enabled but unavailable after an update, remove the old entry and add TabNest from Applications again."
+                    )
+                )
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
         HStack {
             Label(
                 ready ? L("已授权", "Access granted") : L("需要授权", "Access required"),
@@ -493,7 +512,7 @@ struct AboutPane: View {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 72, height: 72)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("TabNest").font(.title2.bold())
-                    Text("0.9.1 · Apple Silicon").foregroundStyle(.secondary)
+                    Text("0.9.2 · Apple Silicon · macOS 26+").foregroundStyle(.secondary)
                 }
             }
             Text(

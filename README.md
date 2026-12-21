@@ -1,8 +1,14 @@
-# TabNest 0.9.1 · 测试版 / Beta
+# TabNest 0.9.2 · 测试版 / Beta
 
-Apple Silicon · macOS 27.3 · 简体中文 / English
+Apple Silicon (arm64) · macOS 26.0+ · 简体中文 / English
 
-## 从 0.9.0 更新
+## 0.9.2 更新
+
+- 拖动时按照系统窗口编号和实际位置识别移动的窗口，松手后再通过辅助功能确认合并。针对豆包和 ChatGPT 主窗口测试了两个拖动方向。出现蓝色边框和「松开鼠标合并窗口」后松手。
+- 支持先拖动再按住 Shift 以及取消预览。鼠标要进入另一个窗口的可见区域，只有两个窗口边缘相交不会触发合并。若目标被其他窗口遮住，请先露出一部分。
+- 使用通用 arm64 指令集，最低系统版本为 macOS 26.0。适用于运行此系统或更高版本的 Apple 芯片 Mac，不含 Intel 架构。开发机运行 macOS 27.3，未逐一实测各芯片和每个系统小版本。
+
+## 从 0.9.0 或 0.9.1 更新
 
 先在菜单栏退出旧版，再用新版本替换「应用程序」中的 TabNest。沿用之前的分组记录和偏好。旧版 50% 不透明度对应新版 50% 透明度，旧版 90% 不透明度对应新版 10% 透明度。若辅助功能失效，请在系统设置中重新允许新版应用。
 
@@ -21,7 +27,7 @@ Apple Silicon · macOS 27.3 · 简体中文 / English
 
 ## 安装
 
-1. 打开磁盘映像，把 TabNest 拖到 Applications。建议先退出 GroupShelf，避免同时移动同一窗口。
+1. 打开磁盘映像，把 TabNest 拖到 Applications。请勿直接从 DMG 中运行。建议先退出 GroupShelf，避免同时移动同一窗口。
 2. 从「应用程序」启动 TabNest。程序只显示在菜单栏，图标为两个叠放的矩形。
 3. 在「系统设置 → 隐私与安全性 → 辅助功能」允许 TabNest。仅在信任源码和安装包来源时授权。分发包为本机临时签名，未经 Apple 公证，其他 Mac 可能拒绝运行。可用源码自行构建。
 4. 打开两个普通窗口。按住 Shift 拖动一个窗口的标题栏到另一个窗口上，等到蓝色预览出现再松开。也可以点菜单栏的「新建分组」，依次选两个窗口。
@@ -40,7 +46,7 @@ Apple Silicon · macOS 27.3 · 简体中文 / English
 
 离线运行，无账号、订阅、搜索或全局快捷键。使用辅助功能读取和移动窗口，通过系统窗口列表确定前后顺序，以独立面板显示标签栏。窗口仍由原应用管理。分组记录包含窗口标题、应用标识、位置和自定义名称，保存在本机用户偏好设置中。请留意标题可能含敏感信息。
 
-优先使用同一桌面上的标准可缩放窗口。固定尺寸、最小宽高、原生全屏、跨桌面、台前调度、系统原生标签页与特殊浮窗可能造成重叠、失联或错位。依赖非公开的 _AXUIElementGetWindow 映射窗口编号，系统更新可能影响兼容性。角标仅限 Dock 提供可读文本的应用。未提供命令行控制、AppleScript 接口或多组分屏配对。
+优先使用同一桌面上的标准可缩放窗口。固定尺寸、最小宽高、原生全屏、跨桌面、台前调度、系统原生标签页与特殊浮窗可能造成重叠、失联或错位。优先使用非公开的 _AXUIElementGetWindow 映射窗口编号。获取不到编号时，在同一进程中匹配位置与尺寸相同的唯一窗口，多个窗口完全重叠时会跳过有歧义的匹配。角标仅限 Dock 提供可读文本的应用。未提供命令行控制、AppleScript 接口或多组分屏配对。
 
 ## Build & use
 
@@ -50,7 +56,9 @@ Shift-drag a window by its title bar over another until a blue preview appears, 
 
 Quit the old copy before replacing it. Settings → Grouping controls the modifier and preview delay (0–1000 ms, default 150 ms). Settings → Tab Bar controls transparency (0% solid, 100% clear), tab height (26–42 pt) and maximum width (110–360 pt, default 200 pt). Use the steppers for precision. The bar uses a noninteractive backing behind native corners. Other applications still control their own frames, so fast movement and unusual window shapes can cause brief mismatches.
 
-With Swift and macOS 27.3 SDK installed, run the following in the source folder. The integration test uses two temporary helper windows and requires Accessibility for the test process. The UI tests use a separate preferences suite. Cross-process tests require an unlocked desktop and are skipped if the session is locked or permission is unavailable.
+The deployment target is macOS 26.0 on Apple silicon (arm64). The blue preview follows the moving window by ID. Drag the pointer over the target and release when the preview appears. Open the installed app from Applications, never from the mounted disk image.
+
+With the Swift toolchain and a compatible macOS SDK installed, run the following in the source folder. The integration test uses two temporary helper windows and requires Accessibility for the test process. The UI tests use a separate preferences suite. Cross-process tests require an unlocked desktop and are skipped if the session is locked or permission is unavailable.
 
     bash build.sh
     bash test.sh && ./build/Test

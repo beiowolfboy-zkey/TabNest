@@ -61,6 +61,7 @@ func checkLogic() -> Bool {
 }
 func waitUI(_ seconds: Double = 0.35) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
 if CommandLine.arguments.count > 1 {
+    app.setActivationPolicy(.regular)
     let w = NSWindow(
         contentRect: CGRect(x: 140, y: 150, width: 450, height: 300),
         styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
@@ -104,9 +105,74 @@ func testRender() throws -> Bool {
     print("simulated follower writes", writes.count, "of 120. Last position matched", writes.last == flip(g.rect))
     return writes.last == flip(g.rect) && writes.count < 120
 }
+func testDragGeometry() -> Bool {
+    func tile(_ id: UInt32, _ x: CGFloat, _ y: CGFloat) -> Surface {
+        Surface(id: id, pid: 100, frame: CGRect(x: x, y: y, width: 420, height: 310))
+    }
+    let a = tile(1, 50, 100), b = tile(2, 50, 100)
+    guard Surface.identify(0, pid: 100, frame: a.frame, stack: [a]) == a.id,
+        Surface.identify(0, pid: 100, frame: a.frame, stack: [a, b]) == nil,
+        Surface.identify(1, pid: 101, frame: a.frame, stack: [a]) == nil
+    else { return false }
+    let p = CGPoint(x: 260, y: 400)
+    var path = DragPath(p, [a, b])
+    guard path.moved(at: CGPoint(x: 280, y: 400), stack: [a, b]) == nil else { return false }
+    guard path.moved(at: CGPoint(x: 280, y: 400), stack: [a, tile(2, 70, 100)])?.id == 2 else { return false }
+    guard path.moved(at: CGPoint(x: 280, y: 400), stack: [tile(1, 70, 100)]) == nil else { return false }
+    let resize = Surface(id: 1, pid: 100, frame: CGRect(x: 50, y: 100, width: 420, height: 334))
+    var resized = DragPath(p, [a])
+    guard resized.moved(at: CGPoint(x: 260, y: 424), stack: [resize]) == nil else { return false }
+    guard dragModifierHeld(.shift), !dragModifierHeld(.control) else { return false }
+    print("Overlap, stationary, resize and modifier checks PASS")
+    return true
+}
+func exerciseDrag(_ source: Tab, _ target: Tab, delay: Double) -> Bool {
+    let d = Drag()
+    let oldDelay = pref.double(forKey: "delay")
+    pref.set(delay, forKey: "delay")
+    defer { pref.set(oldDelay, forKey: "delay"); d.reset(); for group in groups { group.dissolve() } }
+    let area = NSScreen.main!.visibleFrame
+    let a = CGRect(x: area.minX + 40, y: area.minY + 45, width: 400, height: 330)
+    let b = CGRect(x: area.minX + min(505, area.width - 460), y: area.minY + 80, width: 420, height: 360)
+    target.place(b); target.raise(); source.place(a); source.raise()
+    waitUI(0.20)
+    guard let start = source.frame, let goal = target.frame else { return false }
+    let down = CGPoint(x: start.midX, y: start.maxY - 10)
+    let end = CGPoint(x: goal.midX, y: goal.maxY - 70)
+    let initialStack = Surface.visible()
+    guard initialStack.contains(where: { $0.matches(source) }),
+        initialStack.contains(where: { $0.matches(target) })
+    else { return false }
+    d.begin(at: down, stack: initialStack)
+    d.track(at: end, stack: initialStack, now: 0, modifier: true)
+    guard !d.ready else { return false }
+    source.place(start.offsetBy(dx: end.x - down.x, dy: end.y - down.y))
+    waitUI(0.08)
+    let stack = Surface.visible()
+    d.track(at: end, stack: stack, now: 1, modifier: false)
+    guard !d.ready else { return false }
+    d.track(at: end, stack: stack, now: 2, modifier: true)
+    guard d.target?.matches(target) == true, d.ready == (delay == 0) else {
+        print("wrong preview candidate"); return false
+    }
+    d.track(at: end, stack: stack, now: 2 + delay, modifier: true)
+    guard d.ready, d.overlay.isVisible, d.overlay.ignoresMouseEvents, d.overlay.frame == goal else { return false }
+    d.track(at: end, stack: stack, now: 4, modifier: false)
+    guard !d.ready, !d.overlay.isVisible else { return false }
+    d.track(at: end, stack: stack, now: 5, modifier: true)
+    d.track(at: end, stack: stack, now: 5 + delay, modifier: true)
+    d.end(at: end, stack: stack)
+    waitUI(0.45)
+    guard !d.overlay.isVisible, groups.count == 1, let g = groups.first, g.tabs.count == 2,
+        g.active.id == source.id, g.bar.isVisible, source.frame == target.frame
+    else { print("merge failed"); return false }
+    print("Drag preview, cancel, release, group PASS", source.id, "to", target.id, delay)
+    return true
+}
+
 func test() throws -> Bool {
     print("AX:", AXIsProcessTrusted(), "ID:", windowIDProc != nil)
-    guard checkLogic() else { return false }
+    guard checkLogic(), testDragGeometry() else { return false }
 
     pref.set(0.50, forKey: "opacity"); pref.set(26, forKey: "height")
     pref.set(200, forKey: "maxWidth")
@@ -149,6 +215,7 @@ func test() throws -> Bool {
     }
     print("found", ts.count, ts.map { $0.id })
     guard ts.count == 2 else { return false }
+    guard exerciseDrag(ts[0], ts[1], delay: 0.072), exerciseDrag(ts[1], ts[0], delay: 0) else { return false }
     ts[0].alias = "规划 macOS 标签式窗口整合与多应用协作"
     ts[1].alias = "WorkBuddy"
     let g = Group(ts, CGRect(x: 120, y: 130, width: 760, height: 420))

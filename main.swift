@@ -154,9 +154,9 @@ final class Tab {
             app = .current; self.title = title; self.id = id; ax = AXUIElementCreateApplication(getpid())
         }
     #endif
-    init(_ e: AXUIElement, _ a: NSRunningApplication) {
+    init(_ e: AXUIElement, _ a: NSRunningApplication, id windowID: CGWindowID) {
         AXUIElementSetMessagingTimeout(e, 0.15)
-        ax = e; app = a; id = number(e); title = read(e, "AXTitle") as? String ?? ""
+        ax = e; app = a; id = windowID; title = read(e, "AXTitle") as? String ?? ""
         color = (pref.dictionary(forKey: "rules")?[bundle] as? Int) ?? 0
     }
     func place(_ rect: CGRect) {
@@ -192,7 +192,8 @@ final class Tab {
 }
 func windows(_ only: pid_t? = nil) -> [Tab] {
     guard AXIsProcessTrusted() else { return [] }
-    let ids = visibleIDs()
+    let stack = Surface.visible()
+    let ids = stack.map { $0.id }
     let exclude = pref.stringArray(forKey: "exclude") ?? []
     var result = [Tab]()
     for a in NSWorkspace.shared.runningApplications
@@ -205,8 +206,14 @@ func windows(_ only: pid_t? = nil) -> [Tab] {
             guard read(w, "AXSubrole") as? String == "AXStandardWindow", let r = frameOf(w), r.width > 120,
                 r.height > 70
             else { continue }
-            let t = Tab(w, a)
-            if ids.contains(t.id) && !t.full { result.append(t) }
+            let originalID = number(w)
+            // Some OS versions may not export the optional AX window number.
+            // A unique match in the same process is safe. Never guess a tie.
+            guard let id = Surface.identify(originalID, pid: a.processIdentifier, frame: r, stack: stack),
+                !result.contains(where: { $0.id == id })
+            else { continue }
+            let t = Tab(w, a, id: id)
+            if !t.full { result.append(t) }
         }
     }
     return result.sorted { (ids.firstIndex(of: $0.id) ?? 999) < (ids.firstIndex(of: $1.id) ?? 999) }
@@ -919,109 +926,244 @@ func restore(_ list: [Saved], _ notify: Bool = false) {
         a.messageText = L("有窗口未匹配，请先打开对应窗口。", "Some windows were unavailable. Open them first."); a.runModal()
     }
 }
-final class Drag {
-    var down = false, start = CGPoint.zero, source: Tab?, target: Tab?, initial = CGRect.zero
-    var ready = false
-    struct Candidate { let id: UInt32; let pid: pid_t; let frame: CGRect }
-    var pool = [Candidate]()
-    var resolved = [UInt32: Tab]()
-    var tried = Set<pid_t>()
-    func snapshot(_ moving: Tab) {
-        let validApps = Set(
-            NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.map {
-                $0.processIdentifier
-            })
+// WindowServer keeps updating during native and custom title-bar drags. AX may
+// report the dragged window's original frame, block, or hit a renderer process.
+// Keep the preview entirely geometry-based, then validate both handles on drop.
+struct Surface {
+    let id: CGWindowID
+    let pid: pid_t
+    let frame: CGRect
+    static func visible() -> [Surface] {
         let info =
             CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]] ?? []
-        pool = info.compactMap { entry in
-            guard (entry["kCGWindowLayer"] as? Int) == 0,
-                let pid = entry["kCGWindowOwnerPID"] as? pid_t, validApps.contains(pid),
-                let id = entry["kCGWindowNumber"] as? UInt32, id != moving.id,
-                let bounds = entry["kCGWindowBounds"] as? [String: Any],
-                let r = CGRect(dictionaryRepresentation: bounds as CFDictionary), r.width > 120, r.height > 70
+        let primary = ceilingY
+        return info.compactMap { row in
+            guard (row["kCGWindowLayer"] as? Int) == 0,
+                let pid = row["kCGWindowOwnerPID"] as? pid_t, pid != getpid(),
+                let id = row["kCGWindowNumber"] as? UInt32, id != 0,
+                (row["kCGWindowAlpha"] as? Double ?? 1) > 0,
+                let bounds = row["kCGWindowBounds"] as? [String: Any],
+                let r = CGRect(dictionaryRepresentation: bounds as CFDictionary),
+                r.width > 120, r.height > 70
             else { return nil }
-            return Candidate(id: id, pid: pid, frame: flip(r))
+            return Surface(
+                id: id, pid: pid, frame: CGRect(x: r.minX, y: primary - r.maxY, width: r.width, height: r.height))
         }
     }
-    func candidate(at point: CGPoint) -> Tab? {
-        for item in pool where item.frame.contains(point) {
-            if tried.insert(item.pid).inserted {
-                for window in windows(item.pid) { resolved[window.id] = window }
+    static func identify(_ id: CGWindowID, pid: pid_t, frame: CGRect, stack: [Surface]) -> CGWindowID? {
+        if id != 0 { return stack.first { $0.id == id && $0.pid == pid }?.id }
+        let matches = stack.filter {
+            $0.pid == pid && abs($0.frame.minX - frame.minX) < 1 && abs($0.frame.minY - frame.minY) < 1
+                && abs($0.frame.width - frame.width) < 1 && abs($0.frame.height - frame.height) < 1
+        }
+        return matches.count == 1 ? matches.first?.id : nil
+    }
+    func matches(_ t: Tab) -> Bool { id == t.id && pid == t.app.processIdentifier }
+    func resolve() -> Tab? {
+        if let grouped = groups.lazy.flatMap({ $0.tabs }).first(where: matches) { return grouped }
+        return windows(pid).first(where: matches)
+    }
+}
+
+struct DragPath {
+    let start: CGPoint
+    let originals: [CGWindowID: Surface]
+    private(set) var movingID: CGWindowID?
+
+    init(_ point: CGPoint, _ stack: [Surface]) {
+        start = point
+        originals = Dictionary(
+            stack.filter { $0.frame.insetBy(dx: -2, dy: -2).contains(point) }.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first })
+    }
+    mutating func moved(at point: CGPoint, stack: [Surface]) -> Surface? {
+        guard hypot(point.x - start.x, point.y - start.y) > 5 else { return nil }
+        for w in stack {
+            guard movingID == nil || w.id == movingID, let first = originals[w.id], first.pid == w.pid else {
+                continue
             }
-            if let t = resolved[item.id] { return t }
+            let dx = w.frame.minX - first.frame.minX
+            let dy = w.frame.maxY - first.frame.maxY
+            guard hypot(dx, dy) > 2, w.frame.insetBy(dx: -24, dy: -24).contains(point) else { continue }
+            // Resizing an edge or selecting text must never group windows.
+            let resizing =
+                abs(w.frame.width - first.frame.width) > 2 || abs(w.frame.height - first.frame.height) > 2
+            if movingID == nil && resizing
+                && (abs(w.frame.maxX - first.frame.maxX) < 2 || abs(w.frame.minY - first.frame.minY) < 2)
+            {
+                continue
+            }
+            movingID = w.id
+            return w
         }
         return nil
     }
-    var dwell = HoverClock()
-    var fastTimer: Timer?, didLoad = false
+}
+
+final class MergePreview: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        let border = NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 14, yRadius: 14)
+        NSColor.systemBlue.withAlphaComponent(0.20).setFill()
+        border.fill()
+        NSColor.systemBlue.setStroke()
+        border.lineWidth = 3
+        border.stroke()
+        let message = L("松开鼠标合并窗口", "Release to group windows") as NSString
+        let style: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor.white,
+        ]
+        let size = message.size(withAttributes: style)
+        guard bounds.width > size.width + 40 else { return }
+        let label = CGRect(
+            x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width,
+            height: size.height
+        ).integral
+        NSColor.systemBlue.setFill()
+        NSBezierPath(roundedRect: label.insetBy(dx: -14, dy: -9), xRadius: 12, yRadius: 12).fill()
+        message.draw(in: label, withAttributes: style)
+    }
+}
+
+final class Drag {
+    var down = false
+    private var path: DragPath?
+    private var source: Surface?
+    private(set) var target: Surface?
+    private var eligible = Set<pid_t>()
+    private var readiness = HoverClock()
+    private var generation = 0
+    private(set) var ready = false
+    private(set) var fastTimer: Timer?
     let overlay = panel()
+    var modifierHeld: Bool {
+        let flags = NSEvent.ModifierFlags(rawValue: UInt(CGEventSource.flagsState(.combinedSessionState).rawValue))
+        return dragModifierHeld(flags) || dragModifierHeld(NSEvent.modifierFlags)
+    }
     init() {
-        overlay.ignoresMouseEvents = true; overlay.level = .floating
-        overlay.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.19)
+        overlay.ignoresMouseEvents = true
+        overlay.level = .floating
+        overlay.contentView = MergePreview()
         overlay.hasShadow = false
     }
-    func clearTarget() {
-        target = nil; dwell = HoverClock(); ready = false; overlay.orderOut(nil)
+    private func clearTarget() {
+        if ready { overlay.orderOut(nil) }
+        target = nil; readiness = HoverClock(); ready = false
     }
     func reset() {
-        fastTimer?.invalidate(); fastTimer = nil; source = nil; pool = []; resolved = [:]; tried = [];
-        didLoad = false; clearTarget()
+        generation += 1
+        fastTimer?.invalidate(); fastTimer = nil
+        down = false; source = nil; path = nil; eligible.removeAll(); clearTarget()
+    }
+    func begin(at p: CGPoint, stack: [Surface]) {
+        reset()
+        down = true
+        // A bar from another group may be behind the frontmost title bar.
+        // Only actual movement of an ungrouped source can arm a preview.
+        let dragPath = DragPath(p, stack)
+        if !dragPath.originals.isEmpty { path = dragPath }
+    }
+    private func startTimer() {
+        guard fastTimer == nil, path != nil else { return }
+        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.poll() }
+        fastTimer = t
+        RunLoop.main.add(t, forMode: .common)
+    }
+    private func allowedApps() -> Set<pid_t> {
+        let excluded = Set(pref.stringArray(forKey: "exclude") ?? [])
+        return Set(
+            NSWorkspace.shared.runningApplications.compactMap { app -> pid_t? in
+                guard app.activationPolicy == .regular, app != .current,
+                    !excluded.contains(app.bundleIdentifier ?? "")
+                else { return nil }
+                return app.processIdentifier
+            })
+    }
+    private func destination(_ stack: [Surface], at p: CGPoint, excluding moving: Surface) -> Surface? {
+        let hit = stack.firstIndex { $0.id != moving.id && $0.frame.contains(p) }
+        // A bar can sit behind another app. Prefer the uncovered window under the pointer.
+        for g in groups where g.bar.isVisible && g.bar.frame.contains(p) {
+            guard let index = stack.firstIndex(where: { $0.matches(g.active) && $0.id != moving.id }),
+                index <= (hit ?? stack.count)
+            else { continue }
+            return g.locked ? nil : stack[index]
+        }
+        guard let hit = hit else { return nil }
+        let window = stack[hit]
+        guard eligible.contains(window.pid),
+            !groups.contains(where: { g in g.locked && g.tabs.contains(where: window.matches) })
+        else { return nil }
+        return window
+    }
+    func track(at p: CGPoint, stack: [Surface], now: TimeInterval, modifier: Bool) {
+        guard down else { return }
+        guard modifier, let moved = path?.moved(at: p, stack: stack) else { clearTarget(); return }
+        if source == nil {
+            eligible = allowedApps()
+            guard eligible.contains(moved.pid), !groups.contains(where: { $0.tabs.contains(where: moved.matches) })
+            else {
+                path = nil; clearTarget(); return
+            }
+        }
+        source = moved
+        guard let t = destination(stack, at: p, excluding: moved) else { clearTarget(); return }
+        if t.id != target?.id { clearTarget() }
+        target = t
+        if readiness.update(id: t.id, now: now, delay: pref.double(forKey: "delay")) {
+            if overlay.frame != t.frame { overlay.setFrame(t.frame, display: true) }
+            if !ready { overlay.orderFrontRegardless(); ready = true }
+        }
+    }
+    func end(at p: CGPoint, stack: [Surface]) {
+        let moving = source, chosen = target
+        let valid = ready && moving.map { destination(stack, at: p, excluding: $0)?.id == chosen?.id } == true
+        reset()
+        guard valid, let moving = moving, let chosen = chosen,
+            stack.contains(where: { $0.id == moving.id && $0.pid == moving.pid })
+        else { return }
+        complete(moving, chosen, attempt: 0, gesture: generation)
+    }
+    private func complete(_ moving: Surface, _ chosen: Surface, attempt: Int, gesture: Int) {
+        guard gesture == generation, AXIsProcessTrusted(), moving.id != chosen.id else { return }
+        guard let s = moving.resolve(), let t = chosen.resolve(), let frame = t.frame else {
+            // Some applications don't return AXWindows until after mouse-up.
+            if attempt < 3 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                    self?.complete(moving, chosen, attempt: attempt + 1, gesture: gesture)
+                }
+            }
+            return
+        }
+        guard owner(s) == nil, !s.full, !t.full, !s.minimized, !t.minimized,
+            !s.app.isHidden, !t.app.isHidden
+        else { return }
+        if let group = owner(t) { group.add(s) } else { let group = Group([t, s], frame); group.select(s) }
+    }
+    func mouseDown(_ event: NSEvent) {
+        if !down {
+            let p =
+                event.cgEvent.map { CGPoint(x: $0.location.x, y: ceilingY - $0.location.y) }
+                ?? NSEvent.mouseLocation
+            begin(at: p, stack: Surface.visible())
+        }
+        if dragModifierHeld(event.modifierFlags) || modifierHeld { startTimer() }
     }
     func poll() {
         let p = NSEvent.mouseLocation
         let pressed = NSEvent.pressedMouseButtons & 1 != 0
-        let modifier = dragModifierHeld(NSEvent.modifierFlags)
-        defer { down = pressed }
         if !pressed {
-            if down, ready, let t = target, let s = source,
-                (t.frame?.contains(p) == true || owner(t)?.bar.frame.contains(p) == true)
-            {
-                if let g = owner(t) {
-                    g.add(s)
-                } else if let r = t.frame, owner(s) == nil {
-                    let g = Group([t, s], r); g.select(s)
-                }
-            }
-            if down { reset() }
-            return
-        }
-        if !down {
-            start = p
-            guard modifier, !groups.contains(where: { $0.bar.isVisible && $0.bar.frame.contains(p) }) else {
-                return
-            }
-            var hit: AXUIElement?
-            let sys = AXUIElementCreateSystemWide()
-            AXUIElementSetMessagingTimeout(sys, 0.12)
-            var pid: pid_t = 0
-            if AXUIElementCopyElementAtPosition(sys, Float(p.x), Float(ceilingY - p.y), &hit) == .success,
-                let hit = hit
-            {
-                AXUIElementGetPid(hit, &pid)
-            }
-            if pid == 0 { pid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0 }
-            guard pid > 0, let t = windows(pid).first(where: { $0.frame?.contains(p) == true }), owner(t) == nil,
-                let r = t.frame
-            else { return }
-            source = t; initial = r
-            fastTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 90, repeats: true) { [weak self] _ in
-                self?.poll()
+            if down {
+                if ready { end(at: p, stack: Surface.visible()) } else { reset() }
             }
             return
         }
-        guard let s = source else { return }
-        guard modifier else { reset(); return }
-        guard let r = s.frame, r.origin != initial.origin, hypot(p.x - start.x, p.y - start.y) > 5 else {
-            if target != nil { clearTarget() }; return
+        if !down { begin(at: p, stack: Surface.visible()) }
+        guard path != nil else { return }
+        if !modifierHeld {
+            clearTarget(); fastTimer?.invalidate(); fastTimer = nil
+            return
         }
-        let now = ProcessInfo.processInfo.systemUptime
-        if !didLoad { snapshot(s); didLoad = true }
-        let dest = groups.first { $0.bar.isVisible && $0.bar.frame.contains(p) }?.active ?? candidate(at: p)
-        guard let t = dest, owner(t)?.locked != true else { if target != nil { clearTarget() }; return }
-        if t.id != target?.id { clearTarget(); target = t }
-        if dwell.update(id: t.id, now: now, delay: pref.double(forKey: "delay")) && !ready, let f = t.frame {
-            overlay.setFrame(f, display: true); overlay.orderFrontRegardless(); ready = true
-        }
+        startTimer()
+        track(at: p, stack: Surface.visible(), now: ProcessInfo.processInfo.systemUptime, modifier: true)
     }
 }
 struct HoverClock {
@@ -1034,7 +1176,8 @@ struct HoverClock {
 }
 func dragModifierHeld(_ flags: NSEvent.ModifierFlags) -> Bool {
     let modifiers: [NSEvent.ModifierFlags] = [.shift, .control, .option]
-    return flags.contains(modifiers[pref.integer(forKey: "modifier")])
+    let index = pref.integer(forKey: "modifier")
+    return flags.contains(modifiers.indices.contains(index) ? modifiers[index] : .shift)
 }
 func applyStyle() {
     let key = pref.string(forKey: "appearance") ?? ""
@@ -1144,11 +1287,27 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) {
             [weak self] event in
             guard let self = self, self.trusted, !self.locked else { return }
-            if event.type == .leftMouseUp { self.motion.stop() } else { self.detectMotion() }
-            if self.drag.fastTimer == nil || event.type == .leftMouseUp { self.drag.poll() }
+            if event.type == .leftMouseUp {
+                self.motion.stop()
+                if self.drag.down {
+                    if self.drag.ready {
+                        self.drag.end(at: NSEvent.mouseLocation, stack: Surface.visible())
+                    } else {
+                        self.drag.reset()
+                    }
+                }
+            } else {
+                self.detectMotion()
+                self.drag.mouseDown(event)
+            }
         }
         timer = Timer.scheduledTimer(withTimeInterval: 0.055, repeats: true) { [weak self] _ in self?.poll() }
-        if !pref.bool(forKey: "intro") { pref.set(true, forKey: "intro"); openSettings(.help) }
+        if !pref.bool(forKey: "intro") {
+            pref.set(true, forKey: "intro")
+            openSettings(.help)
+        } else if !AXIsProcessTrusted() {
+            openSettings(.general)
+        }
     }
     func applicationWillTerminate(_ notification: Notification) {
         if trusted { storeList(groups.map { $0.saved }, "session") }
@@ -1160,7 +1319,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true
             if locked {
                 if motion.moving != nil { motion.stop() }
-                if drag.source != nil { drag.reset() }
+                if drag.down { drag.reset() }
             }
         }
         guard !locked else { return }
@@ -1175,12 +1334,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if drag.fastTimer == nil { drag.poll() }
         if !groups.isEmpty {
             if drag.down && motion.moving == nil { detectMotion() }
-            if tick % 3 == 0 || tick % 16 == 0 {
+            if drag.fastTimer == nil && (tick % 3 == 0 || tick % 16 == 0) {
                 let ids = visibleIDs()
                 for g in groups where g !== motion.moving { g.sync(ids, tick % 16 == 0) }
             }
         }
-        if tick % 55 == 0 {
+        if tick % 55 == 0 && !drag.down {
             if !groups.isEmpty { refreshBadges() }
             storeList(groups.map { $0.saved }, "session")
             let auto = pref.stringArray(forKey: "auto") ?? []

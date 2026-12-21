@@ -1,6 +1,7 @@
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")"
+minimum=$(plutil -extract LSMinimumSystemVersion raw Info.plist)
 mkdir -p build
 export CLANG_MODULE_CACHE_PATH="$PWD/build/cache"
 app=build/TabNest.app
@@ -19,7 +20,7 @@ if [[ ! -e build/TabNest.icns || Icon.swift -nt build/TabNest.icns ]]; then
   swift Pack.swift
 fi
 cp build/TabNest.icns "$app/Contents/Resources/"
-swiftc -target arm64-apple-macosx27.3 -swift-version 5 -O main.swift Settings.swift -o "$app/Contents/MacOS/TabNest"
+swiftc -target "arm64-apple-macosx$minimum" -swift-version 5 -O main.swift Settings.swift -o "$app/Contents/MacOS/TabNest"
 codesign -f -s - "$app"
 codesign --verify --strict "$app"
 if [[ ${1:-} == dmg ]]; then
