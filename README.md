@@ -1,6 +1,23 @@
-# TabNest 0.9.0 · 测试版 / Beta
+# TabNest 0.9.1 · 测试版 / Beta
 
 Apple Silicon · macOS 27.3 · 简体中文 / English
+
+## 从 0.9.0 更新
+
+先在菜单栏退出旧版，再用新版本替换「应用程序」中的 TabNest。沿用之前的分组记录和偏好。旧版 50% 不透明度对应新版 50% 透明度，旧版 90% 不透明度对应新版 10% 透明度。若辅助功能失效，请在系统设置中重新允许新版应用。
+
+## 设置
+
+点击菜单栏的两个叠放矩形，选择「设置…」。滑块拖动时实时生效，可用数值旁的上下箭头微调，也可点回转箭头还原。
+
+| 位置 | 选项 | 范围与默认值 |
+| --- | --- | --- |
+| 分组 | 合并预览延时 | 0–1000 ms，默认 150 ms，微调 1 ms |
+| 标签页栏 | 标签页栏透明度 | 0–100%，默认 10%，0% 实色，100% 只保留文字、图标和状态指示 |
+| 标签页栏 | 标签页大小 | 高度 26–42 pt，默认 30 pt |
+| 标签页栏 | 标签最大宽度 | 110–360 pt，默认 200 pt |
+
+默认按住 Shift 拖移。指针移到可分组的目标上时开始计时，换目标会从头计时。0 ms 表示识别目标后立即显示预览。实际出现时间还受窗口响应和屏幕刷新影响。可在「分组」改为 Control 或 Option。全屏或跨空间时默认挂起，跨空间检测依据窗口可见性推断。可在这里选择排除或自动分组的 App，自动分组默认忽略宽度不足 300 pt 的窗口。
 
 ## 安装
 
@@ -11,9 +28,9 @@ Apple Silicon · macOS 27.3 · 简体中文 / English
 
 ## 操作
 
-- 点击标签切换，拖动排序，拖离标签栏拆分，拖到另一组的标签栏加入。滚动查看溢出标签。双击最大化或还原。中键请求原程序关窗。
-- 按住 Option 拖动标签移动整组。也可以拖动原窗口标题栏或边缘，松开后同步其他窗口。
-- 右端三个按钮依次为窗口列表和组管理、分屏、添加。分屏时拖动中线调整比例。每组同时支持一对分屏。
+- 当前标签使用深色底和白字。点击标签切换，拖动排序，拖离标签栏或点击右侧小箭头拆分，拖到另一组的标签栏加入。滚动查看溢出标签。双击最大化或还原。中键请求原程序关窗。
+- 拖动标签栏空白处或按住 Option 拖动标签，可移动整组。普通模式下拖动原窗口标题栏或边缘，后台窗口会同步跟随，松手后再次校正。慢速 App 仍可能短暂落后。
+- 标签后的按钮依次为分屏、窗口列表和组管理、添加。可在设置中让按钮靠右。分屏时拖动中线调整比例。每组同时支持一对分屏。
 - 右键重命名、配色、锁定、合并、保存或解散。解散保留所有窗口。锁定限制标签的移动和移除。已启用自动分组时，先在设置中关闭对应应用的自动分组，避免拆分后再次成组。
 - 在菜单栏设置外观、自动分组、排除应用、Dock 角标、登录启动等。JSON 设置导出不含分组、窗口标题、登录项或系统权限。
 - 保存与自动恢复仅尝试匹配当前桌面已打开的窗口。窗口标题相同或发生变化时可能匹配错误。不会自动打开文档。保存同名分组会更新旧记录。
@@ -29,9 +46,11 @@ Apple Silicon · macOS 27.3 · 简体中文 / English
 
 Drag TabNest into Applications. Quit other grouping utilities before using it. Launch the menu bar app and grant Accessibility access only if you trust the build. This ad hoc signed beta is not notarized. macOS may block copies shared with other users.
 
-Shift-drag a window by its title bar over another until a blue preview appears, or choose New Group from the menu bar. Drag tabs to reorder or detach. Option-drag to move the group. Right-click for names, colors, locking, saving and dissolving. The right buttons list tabs, split the view and add windows. Restore matches existing windows on the current desktop. Titles, app IDs, geometry and aliases are stored locally. No network, account, search or global hotkeys. Full screen, Spaces, nonstandard windows and minimum window sizes can interfere with alignment.
+Shift-drag a window by its title bar over another until a blue preview appears, or choose New Group from the menu bar. Drag tabs to reorder or detach. Option-drag to move the group. Right-click for names, colors, locking, saving and dissolving. The buttons after the tabs split the view, list tabs and add windows. The focused tab is darker. Short tabs fit their titles. Drag blank bar space to move the group. Restore matches existing windows on the current desktop. Titles, app IDs, geometry and aliases are stored locally. No network, account, search or global hotkeys. Full screen, Spaces, nonstandard windows and minimum window sizes can interfere with alignment.
 
-With Swift and macOS 27.3 SDK installed, run the following in the source folder. The integration test uses two temporary helper windows and requires Accessibility for the test process. The test does not change existing user windows.
+Quit the old copy before replacing it. Settings → Grouping controls the modifier and preview delay (0–1000 ms, default 150 ms). Settings → Tab Bar controls transparency (0% solid, 100% clear), tab height (26–42 pt) and maximum width (110–360 pt, default 200 pt). Use the steppers for precision. The bar uses a noninteractive backing behind native corners. Other applications still control their own frames, so fast movement and unusual window shapes can cause brief mismatches.
+
+With Swift and macOS 27.3 SDK installed, run the following in the source folder. The integration test uses two temporary helper windows and requires Accessibility for the test process. The UI tests use a separate preferences suite. Cross-process tests require an unlocked desktop and are skipped if the session is locked or permission is unavailable.
 
     bash build.sh
     bash test.sh && ./build/Test
