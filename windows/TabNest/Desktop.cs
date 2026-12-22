@@ -3,7 +3,7 @@ using static TabNest.UI;
 
 namespace TabNest;
 
-internal sealed class Desktop : IDisposable
+internal sealed partial class Desktop : IDisposable
 {
     readonly List<Session> sessions = [];
     readonly DispatcherTimer timer;
@@ -29,6 +29,7 @@ internal sealed class Desktop : IDisposable
         timer.Tick += (_, _) => Tick();
         hookCallback = OnEvent;
         if (!monitor) return;
+        LoadSettings();
         Watch(Native.MoveStart, Native.MoveEnd);
         Watch(Native.Foreground, Native.Foreground);
         Watch(0x16, 0x17); // minimize start/end
@@ -66,6 +67,7 @@ internal sealed class Desktop : IDisposable
             moveStart = 0;
             var front = Native.GetForegroundWindow();
             foreach (var group in sessions.ToArray()) group.Poll(front, down, now);
+            if (!down) AutoGroup(now);
             var interval = TimeSpan.FromMilliseconds(down ? 15 : sessions.Count == 0 ? 48 : 65);
             if (timer.Interval != interval) timer.Interval = interval;
         }
@@ -88,7 +90,7 @@ internal sealed class Desktop : IDisposable
         }
         var drag = gesture;
         if (drag == null) return;
-        bool shift = Native.Down(0x10), escape = Native.Down(0x1b);
+        bool shift = Native.Down(0x10 + Options.Modifier), escape = Native.Down(0x1b);
         var src = drag.Source;
         if (DraggingSurface || escape || !Native.Visible(src)) drag.Cancel();
         if (down)
@@ -106,7 +108,7 @@ internal sealed class Desktop : IDisposable
                 Tip(T("该窗口以管理员权限运行，已跳过。", "Skipped a window running as administrator."));
                 over = default;
             }
-            drag.Hover(over, shift, now);
+            drag.Hover(over, shift, now, Options.Delay);
             if (drag.Preview)
             {
                 var g = Owner(over);
@@ -187,17 +189,17 @@ internal sealed class Desktop : IDisposable
         return true;
     }
 
-    void Create(IEnumerable<WindowId> ids, WindowId selected)
+    void Create(IEnumerable<WindowId> ids, WindowId selected, string? autoApp = null)
     {
         var tabs = ids.Distinct().ToArray();
         if (tabs.Length < 2) return;
         var anchor = tabs[0].Handle;
         var first = Native.Frame(anchor);
-        var screen = Native.Screen(first);
+        var screen = Screen(first);
         var outer = Native.IsZoomed(anchor) ? screen.Work : screen.ForWindow(first, Native.IsWindowArranged(anchor));
-        var session = new Session(this, new Group(tabs, outer));
+        var session = new Session(this, new Group(tabs, outer)) { AutoApp = autoApp };
         sessions.Add(session);
-        session.Present(selected);
+        session.Present(selected, autoApp == null);
     }
 
     public bool Transfer(Session sender, WindowId id, Pixel cursor)
@@ -226,6 +228,7 @@ internal sealed class Desktop : IDisposable
         hooks.Clear();
         preview?.Close();
         picker?.Close();
+        settings?.Close();
         // The WPF dispatcher may already have closed all surfaces. Do not
         // re-show any of them or move external windows on application exit.
         foreach (var group in sessions.ToArray()) Forget(group);

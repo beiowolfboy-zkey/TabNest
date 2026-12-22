@@ -31,6 +31,15 @@ internal static class UI
         return image;
     }
 
+    public static string ColorName(Tint color) => color switch
+    {
+        Tint.Blue => T("蓝色", "Blue"),
+        Tint.Green => T("绿色", "Green"),
+        Tint.Purple => T("紫色", "Purple"),
+        Tint.Rose => T("玫红", "Rose"),
+        _ => T("灰色", "Slate")
+    };
+
     public static bool Dark()
     {
         try

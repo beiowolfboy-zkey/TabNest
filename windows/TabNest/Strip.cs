@@ -16,7 +16,14 @@ internal sealed class Strip : FrameworkElement
     readonly List<(WindowId Id, Rect Tile)> tiles = [];
     readonly Rect[] tools = new Rect[3];
     bool reveal = true, moving, dragged;
-    readonly bool dark = UI.Dark();
+    Preferences Options => group.Desktop.Options;
+    bool dark;
+    public void RefreshStyle()
+    {
+        var theme = group.Desktop.Options.Theme;
+        dark = theme == Theme.Dark || (theme == Theme.System && UI.Dark());
+        Refresh(false);
+    }
     double previousWidth;
     int offset, capacity;
     Point hover = new(-1, -1);
@@ -27,6 +34,7 @@ internal sealed class Strip : FrameworkElement
     public Strip(Session session)
     {
         group = session;
+        RefreshStyle();
         ToolTipService.SetInitialShowDelay(this, 550);
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
         Focusable = false;
@@ -38,7 +46,7 @@ internal sealed class Strip : FrameworkElement
     }
 
     FormattedText Text(string value, bool selected = false) => new(value,
-        CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, selected ? bold : normal, 12.2,
+        CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, selected || Options.Bold ? bold : normal, 12.2,
         selected ? Brushes.White : Paint(dark ? 0xffedf1f7 : 0xff242d39), VisualTreeHelper.GetDpi(this).PixelsPerDip);
 
     void ArrangeTabs(double width)
@@ -59,15 +67,15 @@ internal sealed class Strip : FrameworkElement
         offset = Math.Clamp(offset, 0, Model.Tabs.Count - capacity);
         var shown = Model.Tabs.Skip(offset).Take(capacity).ToArray();
         var desired = shown.Select(id => Math.Ceiling(Text(group.Name(id), true).Width) + 52).ToArray();
-        var widths = Layout.TabWidths(room - 2 * (capacity - 1), desired);
+        var widths = Layout.TabWidths(room - 2 * (capacity - 1), desired, Options.MaxWidth);
         double x = 5;
         for (int i = 0; i < shown.Length; i++)
         {
-            tiles.Add((shown[i], new Rect(x, 2, widths[i], 26)));
+            tiles.Add((shown[i], new Rect(x, 2, widths[i], Options.TabHeight - 4)));
             x += widths[i] + 2;
         }
-        x += 2;
-        for (int i = 0; i < tools.Length; i++) { tools[i] = new(x, 2, button, 26); x += button; }
+        x = Options.ButtonsRight ? width - 5 - 3 * button : x + 2;
+        for (int i = 0; i < tools.Length; i++) { tools[i] = new(x, 2, button, Options.TabHeight - 4); x += button; }
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -75,36 +83,54 @@ internal sealed class Strip : FrameworkElement
         if (group.Disposed || ActualWidth < 1 || ActualHeight < 1) return;
         var w = ActualWidth;
         ArrangeTabs(w);
-        dc.DrawRoundedRectangle(Paint(dark ? 0xf92c333c : 0xfae1e7ef),
+        // Keep layered-window hit testing alive at full transparency.
+        double opacity = Math.Max(1.0 / 255, 1 - Options.Transparency / 100.0);
+        double dy = (Options.TabHeight - 30) / 2.0;
+        dc.PushOpacity(opacity);
+        dc.DrawRoundedRectangle(Paint(dark ? 0xff2c333c : 0xffe1e7ef),
             new Pen(Paint(dark ? 0x60495567u : 0x456f8094), 1), new Rect(.5, .5, Math.Max(0, w - 1), ActualHeight + 12), 11, 11);
+        dc.Pop();
         foreach (var (id, r) in tiles)
         {
             bool active = Model.Active == id, over = r.Contains(hover);
-            var tint = active ? (dark ? 0xff0e131a : 0xff303b4c) :
+            uint tint = active ? group.Color switch
+            {
+                Tint.Blue => 0xff1856a1,
+                Tint.Green => 0xff126753,
+                Tint.Purple => 0xff6741a5,
+                Tint.Rose => 0xffa33158,
+                _ => dark ? 0xff0e131a : 0xff303b4c
+            } :
                 (dark ? (over ? 0xff535e6e : 0xff404853) : (over ? 0xffffffff : 0xfff4f7fa));
+            dc.PushOpacity(opacity);
             dc.DrawRoundedRectangle(Paint(tint), null, r, 7, 7);
+            dc.Pop();
+            if (active && Options.Transparency > 0)
+                dc.DrawRoundedRectangle(Accent, null, new Rect(r.Left + r.Width / 3, r.Bottom - 2, r.Width / 3, 2), 1, 1);
             var ink = Paint(active ? 0xfff3f7ff : (dark ? 0xffdee5ee : 0xff4a586b));
             if (r.Width > 20 && Model.Paired && !active && (id == Model.Main || id == Model.Other))
                 dc.DrawRoundedRectangle(Accent, null, new Rect(r.Left + 10, r.Bottom - 2, r.Width - 20, 2), 1, 1);
             if (r.Width < 45) continue;
-            dc.DrawImage(group.Icon(id) ?? Logo, new Rect(r.X + 7, 7.5, 15, 15));
+            dc.DrawImage(group.Icon(id) ?? Logo, new Rect(r.X + 7, dy + 7.5, 15, 15));
             bool eject = r.Width >= 74;
             var title = Text(group.Name(id), active);
             title.MaxLineCount = 1;
             title.MaxTextWidth = Math.Max(1, r.Width - (eject ? 49 : 30));
             title.Trimming = TextTrimming.CharacterEllipsis;
-            dc.DrawText(title, new Point(r.X + 27, Math.Round(15 - title.Height / 2)));
+            dc.DrawText(title, new Point(r.X + 27, Math.Round(dy + 15 - title.Height / 2)));
             if (eject)
             {
                 var hit = Eject(r);
                 if (hit.Contains(hover))
                     dc.DrawRoundedRectangle(Paint(active || dark ? 0x30ffffffu : 0x18000000), null, hit, 4, 4);
+                dc.PushTransform(new TranslateTransform(0, dy));
                 var p = Stroke(ink, 1.2);
                 double x = r.Right - 15;
                 dc.DrawRoundedRectangle(null, p, new Rect(x - 5, 10, 10, 10), 1.6, 1.6);
                 dc.DrawLine(p, new(x - 2, 17), new(x + 2, 13));
                 dc.DrawLine(p, new(x - 1, 13), new(x + 2, 13));
                 dc.DrawLine(p, new(x + 2, 13), new(x + 2, 16));
+                dc.Pop();
             }
         }
         for (int i = 0; i < 3; i++)
@@ -114,6 +140,7 @@ internal sealed class Strip : FrameworkElement
                 dc.DrawRoundedRectangle(Paint(dark ? 0x24ffffffu : 0x11000000), null, box, 6, 6);
             var pen = Stroke(i == 0 && Model.Paired ? Accent : Paint(dark ? 0xffe0e7f1 : 0xff354254), 1.5);
             double x = Math.Round(box.Left + box.Width / 2);
+            dc.PushTransform(new TranslateTransform(0, dy));
             if (i == 0)
             {
                 dc.DrawRoundedRectangle(null, pen, new Rect(x - 7, 9.5, 14, 11), 2, 2);
@@ -130,12 +157,13 @@ internal sealed class Strip : FrameworkElement
                 dc.DrawLine(pen, new(x - 5.5, 15), new(x + 5.5, 15));
                 dc.DrawLine(pen, new(x, 9.5), new(x, 20.5));
             }
+            dc.Pop();
         }
     }
 
     static Pen Stroke(Brush brush, double width) => new(brush, width)
     { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-    static Rect Eject(Rect r) => new(r.Right - 23, 6, 17, 18);
+    static Rect Eject(Rect r) => new(r.Right - 23, r.Top + (r.Height - 18) / 2, 17, 18);
     (WindowId Id, Rect Tile) Hit(Point p) => tiles.FirstOrDefault(t => t.Tile.Contains(p));
     int Tool(Point p) => Array.FindIndex(tools, r => r.Contains(p));
 
@@ -241,7 +269,7 @@ internal sealed class Strip : FrameworkElement
         }
         else if (!moved) group.Choose(id);
         else if (group.Desktop.Transfer(group, id, cursor)) return;
-        else if (p.X >= 0 && p.X < ActualWidth && p.Y >= -10 && p.Y <= 40)
+        else if (p.X >= 0 && p.X < ActualWidth && p.Y >= -10 && p.Y <= Options.TabHeight + 10)
         {
             var target = Hit(p).Id;
             Model.Reorder(id, target.Valid ? Model.Tabs.ToList().IndexOf(target) : Model.Tabs.Count);
@@ -301,6 +329,16 @@ internal sealed class Strip : FrameworkElement
         menu.Items.Add(Item(T("整组放大 / 还原", "Expand / restore group"), group.Zoom));
         if (Model.Paired) menu.Items.Add(Item(T("退出分屏", "Exit split view"), group.Unpair));
         menu.Items.Add(Item(T("移出标签", "Detach tab"), () => group.Remove(target.Valid ? target : Model.Active, user: true)));
+        var colors = Item(T("分组配色", "Group color"));
+        foreach (var color in Enum.GetValues<Tint>())
+        {
+            var option = Item(UI.ColorName(color), () => { group.Color = color; Refresh(false); });
+            option.IsChecked = group.Color == color;
+            colors.Items.Add(option);
+        }
+        menu.Items.Add(colors);
+        menu.Items.Add(Item(T("保存分组", "Save group"), () => group.Desktop.Save(group)));
+        menu.Items.Add(Item(T("设置…", "Settings…"), () => group.Desktop.ShowSettings()));
         menu.Items.Add(Item(T("解散分组", "Ungroup"), group.Dissolve));
         menu.IsOpen = true;
     }

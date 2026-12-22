@@ -71,7 +71,7 @@ internal sealed class Tray : IDisposable
         desktop = new Desktop(msg => icon.ShowBalloonTip(3500, "TabNest", msg, Forms.ToolTipIcon.Info));
         icon.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) desktop.Pick(); };
         menu.Opening += (_, e) => { Rebuild(); e.Cancel = false; };
-        app.Startup += (_, _) => desktop.Pick();
+        app.Startup += (_, _) => { if (desktop.Options.ShowPicker) desktop.Pick(); };
     }
 
     void Rebuild()
@@ -96,11 +96,11 @@ internal sealed class Tray : IDisposable
         }
         if (desktop.Sessions.Count > 0) Add(T("解散全部分组", "Ungroup all"), desktop.DissolveAll);
         menu.Items.Add(new Forms.ToolStripSeparator());
+        Add(T("设置…", "Settings…"), () => desktop.ShowSettings());
+        Add(T("已保存的组…", "Saved groups…"), () => desktop.ShowSettings(4));
         Add(T("窗口联动自检…", "Run window checks…"), () =>
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!, "--check") { UseShellExecute = false }));
-        Add(T("使用方法", "How to use"), () => MessageBox.Show(T(
-            "按住 Shift 拖动窗口，出现蓝色预览后松手。\n\n拖动标签可排序，拖出标签栏可移出分组。双击标签栏可整组放大或还原。点击分屏按钮选择方向和另一个窗口，拖动分隔条调整比例。\n\n单击托盘图标新建分组。解散或退出 TabNest 会保留原窗口。",
-            "Shift-drag a window and release on the blue preview.\n\nDrag a tab to reorder or out of the strip to detach. Double-click to expand or restore the group. Use Split view to choose a second window and drag the divider to resize.\n\nClick the tray icon for a new group. Ungrouping and quitting keep your applications open."), "TabNest · 0.1.0 Preview 1"));
+        Add(T("使用方法", "How to use"), () => desktop.ShowSettings(0));
         Add(T("退出 TabNest", "Quit TabNest"), () => app.Dispatcher.BeginInvoke(new Action(() =>
         {
             desktop.Dispose();

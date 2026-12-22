@@ -22,6 +22,9 @@ internal sealed class Session : IDisposable
     public System.Windows.Media.ImageSource? Icon(WindowId id) => labels.TryGetValue(id, out var l) ? l.Icon : null;
     public string Label => string.Join("  ·  ", Model.Tabs.Select(Name).Select(s => s.Length > 24 ? s[..23] + "…" : s));
     public Desktop Desktop => desk;
+    public string? AutoApp { get; set; }
+    public Tint Color { get; set; }
+    public void RefreshStyle() => strip.RefreshStyle();
 
     bool maximized, minimized, following, pendingCheck, settleRetry;
     bool obscured;
@@ -33,6 +36,7 @@ internal sealed class Session : IDisposable
     {
         desk = desktop;
         Model = model;
+        Color = desktop.Options.Color;
         strip = new Strip(this);
         grip = new Divider(this);
         bar = new Surface(strip);
@@ -52,21 +56,21 @@ internal sealed class Session : IDisposable
         if (changed) strip.Refresh(false);
     }
 
-    public void Adopt(IEnumerable<WindowId> ids, WindowId select)
+    public void Adopt(IEnumerable<WindowId> ids, WindowId select, bool activate = true)
     {
         foreach (var id in ids) Model.Add(id);
         RefreshNames();
-        Present(select);
+        Present(select, activate);
     }
 
-    public void Present(WindowId select)
+    public void Present(WindowId select, bool activate = true)
     {
         foreach (var id in Model.Tabs)
             if (Native.IsZoomed(id.Handle) || Native.IsIconic(id.Handle)) Native.Restore(id);
         Model.Select(select);
         minimized = maximized = false;
         LayoutWindows();
-        Focus(select);
+        if (activate) Focus(select);
     }
 
     public void Choose(WindowId id)
@@ -104,14 +108,14 @@ internal sealed class Session : IDisposable
     public void Zoom()
     {
         if (Disposed) return;
-        Model.Zoom(Native.Screen(Model.Outer).Work);
+        Model.Zoom(desk.Screen(Model.Outer).Work);
         LayoutWindows();
         Focus(Model.Active);
     }
     public void Translate(Box frame, bool live)
     {
         if (Disposed) return;
-        Model.Move(live ? frame : frame.Fit(Native.Screen(frame).Work));
+        Model.Move(live ? frame : frame.Fit(desk.Screen(frame).Work));
         LayoutWindows(live: live);
         if (!live) Focus(Model.Active);
     }
@@ -132,14 +136,14 @@ internal sealed class Session : IDisposable
             var sole = Model.Active;
             desk.Forget(this);
             if (Native.Visible(sole) && !Native.IsZoomed(sole.Handle))
-                Native.Place(sole, old.Fit(Native.Screen(old).Work));
+                Native.Place(sole, old.Fit(desk.Screen(old).Work));
         }
         else if (!maximized && !minimized) LayoutWindows();
         if (user && Native.Alive(id))
         {
             var target = drop is Pixel p ? new Box(p.X - old.W / 2, p.Y - 15, old.W, old.H) : old.Shift(44, 52);
             var area = drop is Pixel cursor ? new Box(cursor.X, cursor.Y, 1, 1) : target;
-            var work = Native.Screen(area).Work;
+            var work = desk.Screen(area).Work;
             var result = target.Fit(work);
             if (result.Near(old, 4))
                 result = new Box(old.X + 36, old.Y + 36, Math.Max(240, old.W - 80), Math.Max(160, old.H - 80)).Fit(work);
@@ -160,7 +164,7 @@ internal sealed class Session : IDisposable
     void LayoutWindows(WindowId except = default, bool live = false, bool retry = false)
     {
         if (Disposed) return;
-        var screen = Native.Screen(Model.Outer);
+        var screen = desk.Screen(Model.Outer);
         Parts = Layout.Make(Model.Outer, screen.Bar, screen.Gap, Model.Split, Model.Ratio);
         bool refused = false;
         foreach (var id in Model.Tabs)
@@ -279,7 +283,7 @@ internal sealed class Session : IDisposable
 
         var box = Native.Frame(active.Handle);
         if (!box.Valid) return;
-        var screen = Native.Screen(box);
+        var screen = desk.Screen(box);
         if (Native.IsZoomed(active.Handle) || screen.FillsMonitor(box))
         {
             if (!maximized) { Hide(); maximized = true; }
@@ -327,7 +331,7 @@ internal sealed class Session : IDisposable
             // A DPI transition can resize the native overlay after WPF
             // receives WM_DPICHANGED. Reconcile once the client has settled.
             var header = Parts.Strip;
-            var scale = Native.Screen(Model.Outer);
+            var scale = desk.Screen(Model.Outer);
             bar.At(header with { H = header.H + scale.Px(9) });
             if (Model.Paired) divider.At(Parts.Divider);
             if (focus.Valid && screen.NewSnap(box, Slot(active), Native.IsWindowArranged(active.Handle)) &&

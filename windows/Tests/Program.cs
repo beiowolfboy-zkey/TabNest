@@ -124,4 +124,56 @@ for (int i = 0; i < 10000; i++)
         throw new Exception($"Partition failed at {i}");
 }
 Check(true, "10,000 split layouts cover the frame without gaps or overlap");
+Check(Preferences.AutoMembers([a], [], false).Length == 0, "wait for a second window");
+Check(Preferences.AutoMembers([a, b], [], false).SequenceEqual([a, b]), "create automatic group");
+Check(Preferences.AutoMembers([a, b], [a, b], false).Length == 0, "do not immediately regroup after dissolve");
+Check(Preferences.AutoMembers([a, c], [a, b], true).SequenceEqual([c]), "only add new windows to an existing group");
+var original = new Group([a, b, c], frame);
+original.Select(b);
+original.Pair(c, Axis.Down);
+original.SetRatio(.65);
+original.Select(c);
+var snapshot = SavedGroup.Capture(original, id => id == b ? "Office" : "Chrome", Tint.Green);
+var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".json");
+try
+{
+    File.WriteAllText(path, """{"Delay":400,"Theme":1,"AutoApps":["Chrome"]}""");
+    var legacy = Preferences.Load(path);
+    Check(legacy.Delay == 400 && legacy.TabHeight == 30 && legacy.MaxWidth == 200 && legacy.Transparency == 10,
+        "Preview 2 settings get the new defaults");
+    var custom = legacy with { Delay = 153, Transparency = 47, TabHeight = 42, MaxWidth = 321, ButtonsRight = true };
+    custom.Save(path);
+    var actual = Preferences.Load(path);
+    Check(actual.Delay == 153 && actual.Transparency == 47 && actual.MaxWidth == 321 && actual.ButtonsRight,
+        "settings accept intermediate values");
+    var scaled = screen with { TabHeight = actual.TabHeight };
+    Check(scaled.Bar == 63 && scaled.FromContent(new(-1500, 250, 600, 500)).Y == 187,
+        "custom height uses monitor DPI");
+    Check(Layout.TabWidths(900, [120, 500], actual.MaxWidth).SequenceEqual([120d, 321d]), "custom tab width cap");
+    foreach (var invalid in new[] { custom with { Delay = 1001 }, custom with { TabHeight = 25 },
+        custom with { MaxWidth = 361 }, custom with { Transparency = -1 }, custom with { Modifier = 3 } })
+    {
+        invalid.Save(path);
+        try { Preferences.Load(path); throw new Exception("accepted out-of-range settings"); }
+        catch (InvalidDataException) { }
+    }
+    Check(true, "reject settings outside slider limits");
+    var prefs = new Preferences { Theme = Theme.Dark, AutoApps = ["Chrome"], Saved = [snapshot] };
+    prefs.Save(path);
+    (prefs with { Delay = 400 }).Save(path);
+    var read = Preferences.Load(path);
+    Check(read.Delay == 400 && read.Theme == Theme.Dark && read.AutoApps.Single() == "Chrome", "settings round trip");
+    var saved = read.Saved.Single();
+    var restored = saved.Restore([(b, "office"), (a, "chrome"), (c, "Chrome")], screen.Work);
+    Check(restored != null && restored.Tabs.SequenceEqual([a, b, c]) && restored.Main == b &&
+        restored.Active == c && restored.Other == c && restored.Split == Axis.Down && restored.Ratio == .65 &&
+        restored.Outer == frame.Fit(screen.Work) && saved.Color == Tint.Green, "restore split, color, focus and monitor fit");
+    Check(saved.Restore([(a, "Chrome"), (b, "Office")], frame) == null, "missing window skips whole group");
+    Check(saved.Restore([(a, "Chrome"), (b, "Office"), (c, "Chrome"), (new WindowId(104, 8), "Office")], frame) == null,
+        "ambiguous extra window skips whole group");
+    (prefs with { Saved = [snapshot with { Main = 99 }] }).Save(path);
+    try { Preferences.Load(path); throw new Exception("accepted bad tab index"); }
+    catch (InvalidDataException) { Check(true, "invalid saved group rejected"); }
+}
+finally { File.Delete(path); }
 Console.WriteLine($"{count} checks passed.");

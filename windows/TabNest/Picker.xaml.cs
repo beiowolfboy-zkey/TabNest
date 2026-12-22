@@ -24,8 +24,8 @@ public partial class Picker : Window
         InitializeComponent();
         Icon = Logo;
         Heading.Text = addTo == null ? T("新建分组", "New group") : T("添加窗口", "Add windows");
-        Sub.Text = addTo == null ? T("选择至少两个窗口，或按住 Shift 拖动窗口到另一个窗口上。",
-            "Select two or more windows, or hold Shift and drag one window over another.") :
+        Sub.Text = addTo == null ? T($"选择至少两个窗口，或按住 {desktop.ModifierName} 拖动窗口到另一个窗口上。",
+            $"Select two or more windows, or hold {desktop.ModifierName} and drag one window over another.") :
             T("选择要加入当前标签栏的窗口。", "Select windows to add to this tab strip.");
         Caption.Text = T("可用窗口", "Available windows");
         Accept.Content = addTo == null ? T("创建分组", "Group windows") : T("添加", "Add");

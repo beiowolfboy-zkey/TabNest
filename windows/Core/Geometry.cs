@@ -34,7 +34,8 @@ public readonly record struct Box(int X, int Y, int W, int H)
 public readonly record struct ScreenBox(Box Work, Box Monitor, int Dpi)
 {
     public int Px(double dip) => (int)Math.Round(dip * Dpi / 96.0);
-    public int Bar => Px(30);
+    public int TabHeight { get; init; } = 30;
+    public int Bar => Px(TabHeight);
     public int Gap => Px(6);
     public Box FromContent(Box content) =>
         new Box(content.X, content.Y - Bar, content.W, content.H + Bar).Fit(Work);
@@ -107,14 +108,14 @@ public readonly record struct Layout(Box Strip, Box Main, Box Other, Box Divider
     }
 
     // A tab keeps its natural width until it encounters the shared cap.
-    public static double[] TabWidths(double available, ReadOnlySpan<double> desired)
+    public static double[] TabWidths(double available, ReadOnlySpan<double> desired, int maximum = 200)
     {
         if (desired.Length == 0) return [];
         var widths = desired.ToArray();
-        for (int i = 0; i < widths.Length; i++) widths[i] = Math.Clamp(widths[i], 82, 200);
+        for (int i = 0; i < widths.Length; i++) widths[i] = Math.Clamp(widths[i], 82, maximum);
         var remaining = Math.Max(0, available);
         var count = widths.Length;
-        double cap = 200;
+        double cap = maximum;
         foreach (var width in widths.Order())
         {
             cap = remaining / count--;

@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Deterministic>true</Deterministic>
     <LangVersion>14</LangVersion>
-    <Version>0.1.0-preview.1</Version>
+    <Version>0.1.0-preview.4</Version>
     <Company>TabNest</Company>
     <Product>TabNest</Product>
   </PropertyGroup>

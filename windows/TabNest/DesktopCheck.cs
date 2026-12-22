@@ -74,6 +74,20 @@ internal static class DesktopCheck
 
     static async Task Exercise(List<string> log)
     {
+        string testKey = $@"Software\TabNestCheck-{Guid.NewGuid():N}";
+        using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(testKey))
+        {
+            try
+            {
+                LoginStart.Write(key, true);
+                if (key.GetValue("TabNest") as string != $"\"{Environment.ProcessPath}\"")
+                    throw new InvalidOperationException("Startup command mismatch");
+                LoginStart.Write(key, false);
+                if (key.GetValue("TabNest") != null) throw new InvalidOperationException("Startup entry still present");
+                log.Add("PASS  " + T("开机启动项读写（临时键）", "Startup entry (temporary key)"));
+            }
+            finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKey(testKey); }
+        }
         using var child = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--check-host")
         { UseShellExecute = false }) ?? throw new InvalidOperationException("Test host did not start.");
         var ids = Array.Empty<WindowId>();
