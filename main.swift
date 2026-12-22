@@ -306,6 +306,8 @@ final class Group {
     }
     init(_ ts: [Tab], _ frame: CGRect) {
         tabs = ts; active = ts[0]; rect = fit(frame)
+        // sync hides these panels when no group member is on the current Space.
+        for panel in [bar, join, divider] { panel.collectionBehavior.insert(.canJoinAllSpaces) }
         bar.hasShadow = false
         view.group = self; bar.contentView = view
         join.hasShadow = false; join.ignoresMouseEvents = true

@@ -72,8 +72,12 @@ if CommandLine.arguments.count > 1 {
     app.run()
 }
 func testRender() throws -> Bool {
-    let sample = [Tab(sample: "规划 macOS 标签式窗口整合与多应用协作", id: 10), Tab(sample: "WorkBuddy", id: 11)]
-    let g = Group(sample, CGRect(x: 120, y: 130, width: 760, height: 420))
+    let anchor = panel()
+    anchor.setFrame(CGRect(x: 120, y: 130, width: 760, height: 420), display: true)
+    anchor.orderFrontRegardless()
+    defer { anchor.orderOut(nil) }
+    let sample = [Tab(sample: "规划 macOS 标签式窗口整合与多应用协作", id: 10), Tab(sample: "WorkBuddy", id: UInt32(anchor.windowNumber))]
+    let g = Group(sample, anchor.frame)
     var writes = [CGRect]()
     sample[1].writer.simulated = { r in
         Thread.sleep(forTimeInterval: 0.003)
@@ -103,6 +107,13 @@ func testRender() throws -> Bool {
     }
     waitUI(0.15); sample[1].writer.settle()
     print("simulated follower writes", writes.count, "of 120. Last position matched", writes.last == flip(g.rect))
+    g.active = sample[1]
+    guard [g.bar, g.join, g.divider].allSatisfy({ $0.collectionBehavior.contains(.canJoinAllSpaces) })
+    else { return false }
+    g.sync([], false)
+    guard !g.bar.isVisible, !g.join.isVisible, !g.divider.isVisible else { return false }
+    g.sync([sample[1].id, sample[0].id], false)
+    guard g.bar.isVisible, g.join.isVisible, !g.divider.isVisible else { return false }
     return writes.last == flip(g.rect) && writes.count < 120
 }
 func testDragGeometry() -> Bool {
