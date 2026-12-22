@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/Core/">
+    <Project Path="Core/TabNest.Core.csproj" />
+  </Folder>
+  <Folder Name="/Tests/">
+    <Project Path="Tests/TabNest.Tests.csproj" />
+  </Folder>
+  <Project Path="TabNest/TabNest.csproj" />
+</Solution>
