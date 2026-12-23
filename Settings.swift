@@ -482,8 +482,8 @@ struct GuidePane: View {
             tip(
                 "cursorarrow.click", L("切换和排序", "Switch and reorder"),
                 L(
-                    "点击标签切换窗口，当前标签的底色更深。拖动改变顺序，滚动查看更多标签。",
-                    "Click to switch to a window. Its tab turns darker. Drag to reorder and scroll for more tabs.")
+                    "点击标签切换窗口，当前标签在深色模式下更亮，浅色模式下更深。拖动改变顺序，滚动查看更多标签。",
+                    "Click to switch to a window. The active tab is brighter in dark mode and darker in light mode. Drag to reorder and scroll for more tabs.")
             )
             tip(
                 "arrow.up.and.down.and.arrow.left.and.right", L("移动整个组", "Move a group"),

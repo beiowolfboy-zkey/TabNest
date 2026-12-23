@@ -21,7 +21,8 @@ if [[ ! -e build/TabNest.icns || Icon.swift -nt build/TabNest.icns ]]; then
 fi
 cp build/TabNest.icns "$app/Contents/Resources/"
 swiftc -target "arm64-apple-macosx$minimum" -swift-version 5 -O main.swift Settings.swift -o "$app/Contents/MacOS/TabNest"
-codesign -f -s - "$app"
+# Keep the same signing identity across updates. Never fall back to ad hoc on error.
+codesign -f -s "${TABNEST_SIGN_IDENTITY:-TabNest Local Code Signing}" "$app"
 codesign --verify --strict "$app"
 if [[ ${1:-} == dmg ]]; then
   stage=$(mktemp -d "$PWD/build/dist.XXXXXX")

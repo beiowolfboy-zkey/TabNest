@@ -751,8 +751,8 @@ final class Strip: NSView {
             let c = colors[tone]
             let bg = NSColor(
                 white: selected
-                    ? (dark ? 0.075 : 0.225) : (dark ? (hover ? 0.39 : 0.31) : (hover ? 0.995 : 0.945)), alpha: 1)
-            let ink = selected ? NSColor.white : NSColor(white: dark ? 0.965 : 0.18, alpha: 1)
+                    ? (dark ? 0.405 : 0.225) : (dark ? (hover ? 0.245 : 0.17) : (hover ? 0.995 : 0.945)), alpha: 1)
+            let ink = selected ? NSColor.white : NSColor(white: dark ? 0.81 : 0.18, alpha: 1)
             let base = tone == 0 ? bg : (bg.blended(withFraction: selected ? 0.18 : 0.12, of: c) ?? bg)
             let shape = NSBezierPath(roundedRect: tile, xRadius: 7, yRadius: 7)
             base.withAlphaComponent(opacity).setFill(); shape.fill()
