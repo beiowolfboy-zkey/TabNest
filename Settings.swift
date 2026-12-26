@@ -512,7 +512,7 @@ struct AboutPane: View {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 72, height: 72)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("TabNest").font(.title2.bold())
-                    Text("0.9.4 · Apple Silicon · macOS 26+").foregroundStyle(.secondary)
+                    Text("0.9.5 · Apple Silicon · macOS 26+").foregroundStyle(.secondary)
                 }
             }
             Text(
