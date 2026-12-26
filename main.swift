@@ -379,6 +379,8 @@ final class Group {
         guard tabs.contains(where: { $0 === t }) else { return }
         if second === t { second = active }
         active = t; focusID = t.id
+        eventBadges.removeValue(forKey: t.name)
+        badges.removeValue(forKey: t.name)
         suspended.remove(t.id)
         second?.raise(); active.raise()
         layout(); view.reveal(); show(t.id)
@@ -1225,6 +1227,50 @@ func applyStyle() {
     for g in groups { g.rect = fit(g.rect); g.layout() }
 }
 var badges = [String: String]()
+var eventBadges = [String: String]()
+final class BadgeWatcher {
+    private var observers = [pid_t: AXObserver]()
+    private var registered = Set<UInt32>()
+    private lazy var refcon = Unmanaged.passUnretained(self).toOpaque()
+    deinit { for observer in observers.values { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes) } }
+    private static let callback: AXObserverCallback = { _, element, notification, refcon in
+        guard let refcon else { return }
+        Unmanaged<BadgeWatcher>.fromOpaque(refcon).takeUnretainedValue().changed(element, notification as String)
+    }
+    func refresh() {
+        for t in groups.flatMap({ $0.tabs }) where !registered.contains(t.id) {
+            observe(t)
+        }
+    }
+    private func observe(_ t: Tab) {
+        guard let observer = observer(for: t.app.processIdentifier) else { return }
+        let result1 = AXObserverAddNotification(observer, t.ax, kAXTitleChangedNotification as CFString, refcon)
+        let result2 = AXObserverAddNotification(observer, t.ax, kAXValueChangedNotification as CFString, refcon)
+        if result1 == .success || result2 == .success { registered.insert(t.id) }
+    }
+    private func observer(for pid: pid_t) -> AXObserver? {
+        if let observer = observers[pid] { return observer }
+        var observer: AXObserver?
+        guard AXObserverCreate(pid, Self.callback, &observer) == .success, let observer else { return nil }
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        observers[pid] = observer
+        return observer
+    }
+    private func changed(_ element: AXUIElement, _ notification: String) {
+        guard let tab = groups.flatMap({ $0.tabs }).first(where: { CFEqual($0.ax, element) }),
+            let group = owner(tab), group.focused !== tab
+        else { return }
+        let value = [read(element, "AXTitle"), read(element, "AXValue"), read(element, "AXDescription")]
+            .compactMap { $0 as? String }.joined(separator: " ")
+        let keywords = ["未读", "新消息", "任务完成", "已完成", "完成", "成功", "unread", "completed", "done"]
+        guard notification == kAXTitleChangedNotification as String
+            || keywords.contains(where: { value.localizedCaseInsensitiveContains($0) })
+        else { return }
+        eventBadges[tab.name] = "•"
+        badges[tab.name] = eventBadges[tab.name]
+        group.view.needsDisplay = true
+    }
+}
 func refreshBadges() {
     var values = [String: String]()
     if pref.bool(forKey: "badges"),
@@ -1243,6 +1289,7 @@ func refreshBadges() {
             }
         }
     }
+    values.merge(eventBadges) { current, _ in current }
     if values != badges {
         badges = values
         for g in groups { g.position() }
@@ -1307,6 +1354,7 @@ func permissions() {
 final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var status: NSStatusItem!, timer: Timer?, tick = 0, trusted = false
     let drag = Drag(), motion = MoveTracker()
+    let badgeWatcher = BadgeWatcher()
     var monitor: Any?
     var locked = false
     func detectMotion() {
@@ -1376,6 +1424,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if drag.fastTimer == nil { drag.poll() }
         if !groups.isEmpty {
+            badgeWatcher.refresh()
             if drag.down && motion.moving == nil { detectMotion() }
             if drag.fastTimer == nil && (tick % 3 == 0 || tick % 16 == 0) {
                 let ids = visibleIDs()
