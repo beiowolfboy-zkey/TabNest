@@ -659,7 +659,45 @@ final class Strip: NSView {
     var hoverX: CGFloat = -1
     var area: NSTrackingArea?
     var movingGroup = false
+    var dropTimer: Timer?
+    weak var dropTab: Tab?
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        registerForDraggedTypes([.fileURL, .URL, .string])
+    }
+    func fileDrag(_ info: NSDraggingInfo) -> Bool {
+        info.draggingPasteboard.canReadObject(
+            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+    }
+    func cancelFileDrag() {
+        dropTimer?.invalidate(); dropTimer = nil; dropTab = nil
+    }
+    func hoverFile(_ info: NSDraggingInfo) {
+        guard let g = group, fileDrag(info) else { return }
+        let p = convert(info.draggingLocation, from: nil)
+        guard let i = index(p.x), g.tabs.indices.contains(i), g.tabs[i] !== g.focused else {
+            cancelFileDrag(); return
+        }
+        let t = g.tabs[i]
+        guard dropTab !== t else { return }
+        dropTimer?.invalidate(); dropTab = t
+        dropTimer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self, weak g, weak t] _ in
+            guard let self, let g, let t, self.dropTab === t else { return }
+            g.select(t)
+            self.dropTimer = nil
+        }
+    }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        hoverFile(sender); return fileDrag(sender) ? .copy : []
+    }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        hoverFile(sender); return fileDrag(sender) ? .copy : []
+    }
+    override func draggingExited(_ sender: NSDraggingInfo?) { cancelFileDrag() }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        cancelFileDrag(); return false
+    }
     var count: Int { group?.tabs.count ?? 1 }
     var font: NSFont {
         .systemFont(
@@ -1205,7 +1243,10 @@ func refreshBadges() {
             }
         }
     }
-    if values != badges { badges = values; for g in groups { g.view.needsDisplay = true } }
+    if values != badges {
+        badges = values
+        for g in groups { g.position() }
+    }
 }
 struct Options: Codable {
     var height: Int, opacity: Double, delay: Double, bold: Bool, appearance: String, restore: Bool, badges: Bool
@@ -1413,7 +1454,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 pref.register(defaults: [
-    "height": 30, "opacity": 0.9, "delay": 0.15, "restore": true, "autoMinWidth": 300, "badgeColor": 1,
+    "height": 30, "opacity": 0.9, "delay": 0.15, "restore": true, "badges": true, "autoMinWidth": 300, "badgeColor": 3,
     "maxWidth": 200,
 ])
 let app = NSApplication.shared
