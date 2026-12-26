@@ -666,17 +666,19 @@ final class Strip: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        registerForDraggedTypes([.fileURL, .URL, .string])
+        registerForDraggedTypes([
+            .fileURL, .URL, .string, .tiff, .png, .rtf, .html, .pdf,
+            NSPasteboard.PasteboardType("public.data"),
+        ])
     }
-    func fileDrag(_ info: NSDraggingInfo) -> Bool {
-        info.draggingPasteboard.canReadObject(
-            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+    func contentDrag(_ info: NSDraggingInfo) -> Bool {
+        !(info.draggingPasteboard.types ?? []).isEmpty
     }
     func cancelFileDrag() {
         dropTimer?.invalidate(); dropTimer = nil; dropTab = nil
     }
     func hoverFile(_ info: NSDraggingInfo) {
-        guard let g = group, fileDrag(info) else { return }
+        guard let g = group, contentDrag(info) else { return }
         let p = convert(info.draggingLocation, from: nil)
         guard let i = index(p.x), g.tabs.indices.contains(i), g.tabs[i] !== g.focused else {
             cancelFileDrag(); return
@@ -691,10 +693,10 @@ final class Strip: NSView {
         }
     }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        hoverFile(sender); return fileDrag(sender) ? .copy : []
+        hoverFile(sender); return contentDrag(sender) ? .copy : []
     }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        hoverFile(sender); return fileDrag(sender) ? .copy : []
+        hoverFile(sender); return contentDrag(sender) ? .copy : []
     }
     override func draggingExited(_ sender: NSDraggingInfo?) { cancelFileDrag() }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
