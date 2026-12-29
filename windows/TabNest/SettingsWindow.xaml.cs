@@ -229,7 +229,7 @@ public partial class SettingsWindow : Window
                 Card(Label(T("右击标签可单独更改当前组配色。", "Right-click a tab to change its group color.")));
                 break;
             case 6:
-                Card(Label("TabNest for Windows · 0.1.0 Preview 4\nWindows 11 x64"));
+                Card(Label("TabNest for Windows · 0.1.0 Preview 5\nWindows 11 x64"));
                 break;
         }
     }

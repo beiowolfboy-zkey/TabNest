@@ -1,4 +1,4 @@
-# TabNest for Windows · 0.1.0 Preview 4
+# TabNest for Windows · 0.1.0 Preview 5
 
 Windows 11 x64 测试版。使用普通用户权限。解压测试包后双击 **TabNest.exe**，无需另外安装 .NET。当前测试包未签名，尚未在 Windows 上实机验收。
 
