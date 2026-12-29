@@ -9,6 +9,7 @@ internal sealed class Session : IDisposable
     readonly Divider grip;
     readonly Surface bar, divider;
     readonly Dictionary<WindowId, (string Name, System.Windows.Media.ImageSource? Icon)> labels = [];
+    readonly HashSet<WindowId> badges = [];
     readonly HashSet<WindowId> placedMinimized = [];
     public Group Model { get; }
     public Layout Parts { get; private set; }
@@ -19,6 +20,7 @@ internal sealed class Session : IDisposable
     internal Box StripFrame => Native.ActualBounds(bar.Handle);
     public bool IsPanel(nint h) => bar.Handle == h || divider.Handle == h;
     public string Name(WindowId id) => labels.TryGetValue(id, out var l) ? l.Name : "";
+    public bool HasBadge(WindowId id) => badges.Contains(id);
     public System.Windows.Media.ImageSource? Icon(WindowId id) => labels.TryGetValue(id, out var l) ? l.Icon : null;
     public string Label => string.Join("  ·  ", Model.Tabs.Select(Name).Select(s => s.Length > 24 ? s[..23] + "…" : s));
     public Desktop Desktop => desk;
@@ -51,7 +53,11 @@ internal sealed class Session : IDisposable
         {
             var title = UI.Name(id);
             if (!labels.TryGetValue(id, out var c)) { labels[id] = (title, Native.Icon(id)); changed = true; }
-            else if (c.Name != title) { labels[id] = (title, c.Icon); changed = true; }
+            else if (c.Name != title)
+            {
+                if (id != Model.Active) badges.Add(id);
+                labels[id] = (title, c.Icon); changed = true;
+            }
         }
         if (changed) strip.Refresh(false);
     }
@@ -78,6 +84,8 @@ internal sealed class Session : IDisposable
         if (Disposed || !Model.Tabs.Contains(id) || !Native.Alive(id)) return;
         if (Native.IsIconic(id.Handle)) Native.Restore(id);
         if (!Focus(id)) return;
+        badges.Remove(id);
+        strip.Refresh(false);
         if (!minimized && !maximized)
         {
             Model.Select(id);

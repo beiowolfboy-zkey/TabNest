@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using static TabNest.UI;
 
 namespace TabNest;
@@ -31,6 +32,8 @@ internal sealed class Strip : FrameworkElement
     Box old;
     int dpi;
     WindowId pressed;
+    WindowId dropTarget;
+    readonly DispatcherTimer dropTimer;
     public Strip(Session session)
     {
         group = session;
@@ -38,6 +41,32 @@ internal sealed class Strip : FrameworkElement
         ToolTipService.SetInitialShowDelay(this, 550);
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
         Focusable = false;
+        AllowDrop = true;
+        DragEnter += OnContentDrag;
+        DragOver += OnContentDrag;
+        DragLeave += (_, _) => CancelContentDrag();
+        Drop += (_, e) => { CancelContentDrag(); e.Handled = true; };
+        dropTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        dropTimer.Tick += (_, _) =>
+        {
+            dropTimer.Stop();
+            if (dropTarget.Valid && Model.Tabs.Contains(dropTarget)) group.Choose(dropTarget);
+        };
+    }
+    void CancelContentDrag() { dropTimer.Stop(); dropTarget = default; }
+    void OnContentDrag(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetFormats().Length > 0 ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+        if (e.Effects == DragDropEffects.None) { CancelContentDrag(); return; }
+        var id = Hit(e.GetPosition(this)).Id;
+        if (!id.Valid || id == Model.Active) { CancelContentDrag(); return; }
+        if (id != dropTarget)
+        {
+            dropTimer.Stop();
+            dropTarget = id;
+            dropTimer.Start();
+        }
     }
     public void Refresh(bool showSelected)
     {
@@ -115,9 +144,15 @@ internal sealed class Strip : FrameworkElement
             bool eject = r.Width >= 74;
             var title = Text(group.Name(id), active);
             title.MaxLineCount = 1;
-            title.MaxTextWidth = Math.Max(1, r.Width - (eject ? 49 : 30));
+            bool badge = group.HasBadge(id);
+            title.MaxTextWidth = Math.Max(1, r.Width - (eject ? 49 : 30) - (badge ? 14 : 0));
             title.Trimming = TextTrimming.CharacterEllipsis;
             dc.DrawText(title, new Point(r.X + 27, Math.Round(dy + 15 - title.Height / 2)));
+            if (badge)
+            {
+                double x = r.Right - (eject ? 32 : 12);
+                dc.DrawEllipse(Paint(0xffe5484d), null, new Point(x, r.Top + r.Height / 2), 4, 4);
+            }
             if (eject)
             {
                 var hit = Eject(r);
