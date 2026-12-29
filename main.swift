@@ -275,6 +275,17 @@ var groups = [Group]()
 func owner(_ t: Tab) -> Group? { groups.first { $0.tabs.contains(where: { $0.id == t.id }) } }
 final class Divider: NSView {
     weak var group: Group?
+    override func draw(_ dirtyRect: NSRect) {
+        guard let group = group else { return }
+        NSColor.separatorColor.withAlphaComponent(0.9).setFill()
+        let scale = window?.backingScaleFactor ?? 2
+        let thickness = max(1 / scale, 0.5)
+        if group.vertical {
+            NSRect(x: 0, y: (bounds.height - thickness) / 2, width: bounds.width, height: thickness).fill()
+        } else {
+            NSRect(x: (bounds.width - thickness) / 2, y: 0, width: thickness, height: bounds.height).fill()
+        }
+    }
     override func mouseDragged(with event: NSEvent) {
         guard let g = group else { return }
         let p = NSEvent.mouseLocation, r = g.rect
@@ -306,13 +317,16 @@ final class Group {
     }
     init(_ ts: [Tab], _ frame: CGRect) {
         tabs = ts; active = ts[0]; rect = fit(frame)
-        // sync hides these panels when no group member is on the current Space.
-        for panel in [bar, join, divider] { panel.collectionBehavior.insert(.canJoinAllSpaces) }
+        // Keep overlays in the active Space and move them when the active window changes Space.
+        for panel in [bar, join, divider] {
+            panel.collectionBehavior.insert(.moveToActiveSpace)
+            panel.ignoresMouseEvents = panel !== bar
+        }
         bar.hasShadow = false
         view.group = self; bar.contentView = view
         join.hasShadow = false; join.ignoresMouseEvents = true
         bridge.group = self; join.contentView = bridge
-        let d = Divider(); d.group = self; divider.contentView = d; divider.backgroundColor = .controlAccentColor
+        let d = Divider(); d.group = self; divider.contentView = d
         groups.append(self)
     }
     func position() {
@@ -347,9 +361,16 @@ final class Group {
         joinAnchor = ordered.last ?? id
         join.order(.below, relativeTo: Int(joinAnchor))
         bar.order(.above, relativeTo: Int(id))
+        bar.ignoresMouseEvents = false
         if second != nil { divider.order(.above, relativeTo: Int(id)) }
     }
-    func hide() { hidden = true; bar.orderOut(nil); divider.orderOut(nil); join.orderOut(nil) }
+    func hide() {
+        hidden = true
+        for panel in [bar, join, divider] {
+            panel.orderOut(nil)
+            panel.setIsVisible(false)
+        }
+    }
     func follow(_ r: CGRect, except source: Tab? = nil) {
         guard r != rect else { return }
         let old = rect
@@ -1357,7 +1378,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var status: NSStatusItem!, timer: Timer?, tick = 0, trusted = false
     let drag = Drag(), motion = MoveTracker()
     let badgeWatcher = BadgeWatcher()
-    var monitor: Any?
+    var monitor: Any?, spaceObserver: NSObjectProtocol?, spaceRefreshTimer: Timer?, spaceChangePending = false
     var locked = false
     func detectMotion() {
         guard trusted, motion.moving == nil, NSEvent.pressedMouseButtons & 1 != 0 else { return }
@@ -1370,6 +1391,21 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             motion.begin(g)
         }
     }
+    func activeSpaceDidChange() {
+        spaceChangePending = true
+        motion.stop()
+        for g in groups { g.hide() }
+        spaceRefreshTimer?.invalidate()
+        spaceRefreshTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: false) { [weak self] _ in
+            guard let self = self, self.trusted, !self.locked else { return }
+            self.spaceChangePending = false
+            let ids = visibleIDs()
+            for g in groups {
+                g.pausedUntil = .distantPast
+                g.sync(ids, true)
+            }
+        }
+    }
     func applicationDidFinishLaunching(_ notification: Notification) {
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status.button?.image = NSImage(
@@ -1377,6 +1413,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         status.button?.toolTip = "TabNest"
         let menu = NSMenu(); menu.delegate = self; status.menu = menu
         applyStyle()
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.activeSpaceDidChange() }
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) {
             [weak self] event in
             guard let self = self, self.trusted, !self.locked else { return }
@@ -1403,6 +1442,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
     func applicationWillTerminate(_ notification: Notification) {
+        if let observer = spaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            spaceObserver = nil
+        }
+        spaceRefreshTimer?.invalidate()
         if trusted { storeList(groups.map { $0.saved }, "session") }
     }
     func poll() {
@@ -1428,7 +1472,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !groups.isEmpty {
             badgeWatcher.refresh()
             if drag.down && motion.moving == nil { detectMotion() }
-            if drag.fastTimer == nil && (tick % 3 == 0 || tick % 16 == 0) {
+            if !spaceChangePending && drag.fastTimer == nil && (tick % 3 == 0 || tick % 16 == 0) {
                 let ids = visibleIDs()
                 for g in groups where g !== motion.moving { g.sync(ids, tick % 16 == 0) }
             }

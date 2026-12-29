@@ -108,7 +108,7 @@ func testRender() throws -> Bool {
     waitUI(0.15); sample[1].writer.settle()
     print("simulated follower writes", writes.count, "of 120. Last position matched", writes.last == flip(g.rect))
     g.active = sample[1]
-    guard [g.bar, g.join, g.divider].allSatisfy({ $0.collectionBehavior.contains(.canJoinAllSpaces) })
+    guard [g.bar, g.join, g.divider].allSatisfy({ $0.collectionBehavior.contains(.moveToActiveSpace) })
     else { return false }
     g.sync([], false)
     guard !g.bar.isVisible, !g.join.isVisible, !g.divider.isVisible else { return false }
